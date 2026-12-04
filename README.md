@@ -1,7 +1,7 @@
 ## 1. Try it locally (no setup)
 
 Double-click `index.html`. Without database keys it runs in **offline demo mode**: it saves only in your
-browser and adds a few default Miis so the plaza isn't empty.
+browser, so only you will see your own Mii.
 
 ## 2. Set up the database (free)
 
@@ -36,5 +36,30 @@ edit their own Mii.
 | `tile.png` | Image for the homepage grid tile |
 | `homepage-snippet.html` | Tile and popup code for the homepage |
 
+## How to change things
+
+Most changes are a single line. In `avatar-lobby.js`, search for **`EASY TO CHANGE`** to jump to each spot.
+
+| I want to change... | Where | What to edit |
+|---|---|---|
+| The title at the top ("Plaza") | `config.js` | `title: 'Plaza'` |
+| How many Miis show at once | `config.js` | `maxInLobby: 40` |
+| The blue accent color | `avatar-lobby.css`, top | `--al-accent: skyblue;` |
+| The plaza's height | `avatar-lobby.css`, top | `--al-lobby-h: 520px;` |
+| The sky or floor colors | `avatar-lobby.css` | `.al-sky` and `.al-floor` |
+| What Miis say | `avatar-lobby.js` | the `EMOTES`, `GREETS` and `REPLIES` lists |
+| Walking speed | `avatar-lobby.js` | `this.speed = 55 + ...`; bigger is faster |
+| How often Miis walk, wave or chat | `avatar-lobby.js` | the numbers in `decide()` |
+| How often Miis blink | `avatar-lobby.js` | `this.blinkT = 2.5 + ...` (seconds) |
+| Words on the page (tabs, buttons, instructions) | `avatar-lobby.js` | the HTML inside `TEMPLATE` |
+| Bio length (80 characters) | `avatar-lobby.js` + `supabase-setup.sql` | `BIO_MAX`, `maxlength="80"` and `<= 80` in the SQL |
+
+The top of `avatar-lobby.js` has a map of the whole file, and each section has comments explaining what it does.
+You shouldn't need to touch section 3 (reading Mii codes).
+
 ## Good to know
-- **Changing the look:** colors and sizes are CSS variables at the top of 
+
+- **Removing a bio or Mii:** in Supabase, open **Table Editor → miis** and edit or delete the row.
+- **Outside services:** two parts rely on free sites run by other people, the Mii Editor
+  (`mii-editor.nekoweb.org`) and the Mii picture service (`mii-unsecure.ariankordi.net`). If either goes
+  down, that part stops working, but saved Miis stay safe in the database.

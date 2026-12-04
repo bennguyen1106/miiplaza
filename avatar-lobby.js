@@ -1,15 +1,31 @@
 /*!
- * Mii Plaza: save a Mii made in the Mii Editor and hang out with everyone else's.
- * Plain JavaScript, no build step. Put <div data-avatar-lobby></div> on a page,
- * then load config.js and this file.
+ * Mii Plaza
+ * ---------
+ * Visitors save the Mii they make in the Mii Editor, and everyone's Miis walk
+ * around a shared plaza together.
  *
- * How saving works: the Mii Editor shows a "Mii URL" that
- * holds the whole character. Visitors paste that link here; we store the hex code.
- * Characters are drawn from that code by a Mii image renderer (see config.js).
+ * HOW IT WORKS
+ *   The Mii Editor shows a "Mii URL" at the bottom. That link holds the whole Mii
+ *   as a long code. Visitors paste it here, we save the code, and a free Mii
+ *   picture service draws the Mii from it.
+ *
+ * WHAT'S IN THIS FILE (top to bottom)
+ *   1. Settings and the things Miis say
+ *   2. Small helpers
+ *   3. Reading Mii codes (birthday, colors, name...)   <- you shouldn't need to touch this
+ *   4. Loading Mii pictures
+ *   5. Saving Miis (online with Supabase, or offline in this browser)
+ *   6. Miis in the plaza: walking, turning, blinking, saying hi
+ *   7. The page itself: tabs, the My Mii tab, the plaza, profile cards
+ *
+ * EASY THINGS TO CHANGE: search this file for "EASY TO CHANGE".
+ * Keys, title and links go in config.js, and colors in avatar-lobby.css.
  */
 (function () {
   'use strict';
 
+  /* ======================= 1. SETTINGS ======================= */
+  // Default settings. Don't edit them here: anything in config.js overrides these.
   const CFG = Object.assign({
     supabaseUrl: '',
     supabaseAnonKey: '',
@@ -20,24 +36,29 @@
     renderUrl: 'https://mii-unsecure.ariankordi.net/miis/image.png',
   }, window.AVATAR_LOBBY_CONFIG || {});
 
-  // Wii favorite colors, in Mii data order.
+  // The 12 Wii favorite colors, in the order Mii data stores them.
   const FAV = ['#D21E14', '#FF6E19', '#FFD820', '#78D220', '#007830', '#0A48B4', '#3CAADE', '#F55A7D', '#7328AD', '#483818', '#E0E0E0', '#181814'];
+  // EASY TO CHANGE: what Miis say. EMOTES are random thoughts; GREETS and REPLIES
+  // are used when two Miis meet. Add or remove any words or emoji.
   const EMOTES = ['♪', '✨', '😊', 'hehe', '☀️', 'lol', '…', '!?', '😴', '♡'];
   const GREETS = ['hi!', 'hey!', 'hello!', '👋', 'yo!', 'hiya!'];
   const REPLIES = ['hi!!', 'hey there', '👋', 'hello!', '😊', 'sup'];
 
-  /* ---------------------------- helpers ----------------------------- */
+  /* ======================= 2. SMALL HELPERS ======================= */
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   // Restart a one-shot CSS animation class.
   const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
 
-  // Pull a Mii code out of whatever was pasted
+  // Find the Mii code (148 letters/numbers) inside whatever was pasted, usually the
+  // full Mii URL, and fix any impossible values in it.
   function parseMii(text) {
     const m = String(text || '').match(/[0-9a-fA-F]{148}/);
     return m ? repairMii(m[0].toLowerCase()) : null;
   }
 
+  /* ======================= 3. READING MII CODES ======================= */
+  // You shouldn't need to touch this section. It reads and fixes the Mii data.
   /*
    * Wii Mii data is 74 bytes; each field is a run of bits, most significant first.
    * The Mii Editor's randomizer can produce values a real Mii can't have (a mole
@@ -95,6 +116,7 @@
   const miiName = (hex) => readName(toBytes(hex), 2);
 
   // Profile info stored inside the Mii data itself.
+  // Names shown on the profile card for each favorite color.
   const COLOR_NAMES = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Blue', 'Light blue', 'Pink', 'Purple', 'Brown', 'White', 'Black'];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function miiInfo(hex) {
@@ -110,6 +132,7 @@
       creator: readName(b, 54),
     };
   }
+  // "just now", "5 min ago", "2 days ago": used for "Last in plaza".
   function timeAgo(iso) {
     const s = (Date.now() - new Date(iso).getTime()) / 1000;
     if (!isFinite(s)) return '';
@@ -120,6 +143,10 @@
     return d === 1 ? 'yesterday' : d + ' days ago';
   }
 
+  // Clean up names and bios before showing them: remove hidden characters and
+  // extra spaces, and cut them to length.
+  // EASY TO CHANGE: BIO_MAX is the longest a bio can be. If you change it, also
+  // change maxlength="80" in the page HTML below and the limit in supabase-setup.sql.
   const BIO_MAX = 80;
   function cleanBio(t) {
     return String(t || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, BIO_MAX);
@@ -129,7 +156,9 @@
   }
   const faceUrl = (hex) => `${CFG.renderUrl}?data=${hex}&type=face&width=270`;
 
-  // The renderer is sometimes slow or briefly down, so retry an image a few times.
+  /* ======================= 4. LOADING MII PICTURES ======================= */
+  // The Mii picture service is sometimes slow or briefly down, so retry an image
+  // a few times before giving up.
   function loadWithRetry(img, url, onFail) {
     let tries = 0;
     img.onerror = () => {
@@ -141,7 +170,11 @@
     img.src = url;
   }
 
-  /* ----------------------------- stores ----------------------------- */
+  /* ======================= 5. SAVING MIIS ======================= */
+  // Two ways to save, with the same functions (loadMine, loadAll, save, subscribe):
+  //   supabaseStore: online, shared with every visitor (needs the keys in config.js)
+  //   localStore:    offline demo, saved only in this browser
+  // Loads the Supabase library from the internet only when it's needed.
   function loadScript(src) {
     return new Promise((res, rej) => {
       const el = document.createElement('script');
@@ -151,6 +184,8 @@
     });
   }
 
+  // Online saving. Each visitor gets an anonymous login, so each browser has
+  // exactly one Mii slot.
   async function supabaseStore() {
     if (!window.supabase) await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
     const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
@@ -188,6 +223,7 @@
     };
   }
 
+  // Offline saving in this browser (used when there are no Supabase keys).
   function localStore() {
     const K = 'al_local_miis', KID = 'al_local_id';
     let id = localStorage.getItem(KID);
@@ -213,13 +249,17 @@
     };
   }
 
-  /* ----------------------------- actors ----------------------------- */
+  /* ======================= 6. MIIS IN THE PLAZA ======================= */
+  // Each Mii in the plaza is an "Actor". Positions are stored as fractions
+  // (nx, ny from 0 to 1) so the plaza works at any size: ny 0 is the horizon,
+  // ny 1 is the front edge. update() runs about 60 times a second.
   // Each Mii is drawn as a vertical strip of 8 views, turning 45° per frame:
   // 0 front, 2 facing right, 4 back, 6 facing left.
   const SPRITE_W = 80, SPRITE_H = 136, FRAMES = 8;
   const stripUrl = (hex, expr) =>
     `${CFG.renderUrl}?data=${hex}&type=all_body&width=200&instanceCount=${FRAMES}&instanceRotationMode=model` +
     (expr ? `&expression=${expr}` : '');
+  // How big a Mii looks: smaller far away (ny 0), bigger up close (ny 1).
   const depthScale = (ny) => 0.55 + 0.7 * ny;
 
   const spot = (nx, ny) => [clamp(nx, 0, 1), clamp(ny, 0, 1)];
@@ -235,6 +275,7 @@
       this.app = app; this.id = rec.id; this.isMe = isMe;
       [this.nx, this.ny] = isMe ? [0.5, 0.82] : spot(Math.random(), Math.random());
       this.state = 'idle'; this.t = 0.5 + Math.random() * 2.5;
+      // EASY TO CHANGE: walking speed in pixels per second (each Mii gets a bit of randomness).
       this.speed = 55 + Math.random() * 25; this.manualUntil = 0;
       this.frame = 0; this.target = 0; this.turnT = 0;
       this.blinkT = 2 + Math.random() * 4; this.exprUntil = 0;
@@ -313,6 +354,9 @@
     }
     wiggle() { if (this.state !== 'walk') replay(this.sprite, 'al-wiggle'); }
     hop() { replay(this.sprite, 'al-hop'); }
+    // The Mii's "brain": what to do next when it's standing still. The numbers
+    // are chances: below 0.55 = walk (55%), up to 0.68 = look around (13%), and so on.
+    // EASY TO CHANGE: tweak them to make Miis walk more or chat more.
     decide() {
       const r = Math.random();
       if (r < 0.55) this.walkTo(this.nx + (Math.random() - 0.5) * 0.7, this.ny + (Math.random() - 0.5) * 0.7);
@@ -322,6 +366,8 @@
       else if (r < 0.92) { this.say(pick(EMOTES)); this.idle(2 + Math.random() * 2); }
       else { this.face(0); this.idle(1.5 + Math.random() * 3); }
     }
+    // Called when a Mii reaches where it was walking. Sometimes it greets the
+    // closest Mii nearby: both turn to each other, smile and say hi.
     arrive() {
       this.idle(1 + Math.random() * 3.5);
       if (Math.random() < 0.5) this.face(0);
@@ -345,6 +391,7 @@
         }
       }
     }
+    // Runs every frame: move, turn a step, handle smiles and blinks, redraw.
     update(dt) {
       const g = this.app.geo, now = performance.now();
       if (this.state === 'walk') {
@@ -374,7 +421,7 @@
       if (this.exprUntil && now > this.exprUntil) { this.exprUntil = 0; this.showExpr('normal'); }
       this.blinkT -= dt;
       if (this.blinkT <= 0) {
-        this.blinkT = 2.5 + Math.random() * 4;
+        this.blinkT = 2.5 + Math.random() * 4;  // EASY TO CHANGE: seconds between blinks
         if (!this.exprUntil && this.ready && this.ready.blink) {
           this.showExpr('blink');
           this.exprUntil = now + 140;
@@ -382,6 +429,7 @@
       }
       this.place();
     }
+    // Put the Mii on screen at its position, scaled for distance.
     place() {
       const g = this.app.geo;
       const px = g.x0 + this.nx * g.fw, py = g.y0 + this.ny * g.fh;
@@ -393,7 +441,9 @@
     }
   }
 
-  /* ------------------------------ app ------------------------------- */
+  /* ======================= 7. THE PAGE ======================= */
+  // EASY TO CHANGE: the HTML below holds all the text on the page (tab names,
+  // instructions, button labels, profile card labels). Edit the words freely.
   const TEMPLATE = `
     <div class="al-head">
       <div class="al-title"><span class="al-title-text"></span><span class="al-count"></span></div>
@@ -451,6 +501,7 @@
       </div>
     </div>`;
 
+  // Builds one plaza inside the given element and wires up everything.
   function mount(root) {
     if (root.__alMounted) return;
     root.__alMounted = true;
@@ -466,6 +517,7 @@
     const app = { store: null, me: null, pending: null, view: null, actors: new Map(), records: [], geo: { x0: 0, fw: 1, y0: 0, fh: 1 } };
     const banner = (msg) => { bannerEl.textContent = msg; bannerEl.hidden = !msg; };
 
+    // Work out the plaza's size on screen (runs again whenever it's resized).
     function measure() {
       const W = lobbyEl.clientWidth, H = lobbyEl.clientHeight;
       if (!W || !H) return;
@@ -474,6 +526,7 @@
       app.actors.forEach((a) => a.place());
     }
 
+    // Switch between the two tabs: 'lobby' (the plaza) and 'mine' (My Mii).
     function setView(v) {
       if (v === 'lobby' && !app.me) v = 'mine';
       app.view = v;
@@ -497,7 +550,7 @@
       if (b && !b.disabled) setView(b.dataset.view);
     });
 
-    /* saving */
+    /* ---- My Mii tab: pasting, the bio box and the save button ---- */
     // Save is allowed for a newly pasted Mii, or (once you have a Mii) a changed bio.
     function updateSaveBtn() {
       const bioChanged = app.me && cleanBio(bioEl.value) !== (app.me.bio || '');
@@ -580,7 +633,7 @@
       }
     });
 
-    /* lobby */
+    /* ---- The plaza: loading everyone's Miis ---- */
     async function refresh() {
       try { app.records = await app.store.loadAll(); }
       catch (err) { console.error('[mii-plaza]', err); return; }
@@ -589,6 +642,8 @@
     let refreshTimer = 0;
     const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); };
 
+    // Make the plaza match the saved Miis: add new ones, update changed ones,
+    // and remove ones that are gone.
     function syncActors() {
       let recs = app.records.filter((r) => r && r.id && isMii(r.mii));
       if (app.me) recs = recs.filter((r) => r.id !== app.me.id).concat([app.me]);
@@ -612,7 +667,7 @@
       countEl.textContent = app.actors.size + ' here';
     }
 
-    /* profile card */
+    /* ---- Profile card (shown when you click a Mii) ---- */
     const card = $('.al-card');
     const cardFace = card.querySelector('.al-card-face img');
     const q = (sel) => card.querySelector(sel);
@@ -645,6 +700,8 @@
     function hideCard() { card.hidden = true; app.cardId = null; }
     card.querySelector('.al-card-close').addEventListener('click', hideCard);
 
+    // Clicking in the plaza: on a Mii opens its profile card; on the ground
+    // walks your own Mii there.
     lobbyEl.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.al-card')) return;
       const hit = e.target.closest('.al-actor');
@@ -676,6 +733,8 @@
     });
 
     let last = performance.now();
+    // The animation loop: updates every Mii about 60 times a second, but only
+    // while the plaza tab is showing and the browser tab is visible.
     function tick(t) {
       const dt = Math.min(0.05, (t - last) / 1000);
       last = t;
@@ -683,6 +742,8 @@
       requestAnimationFrame(tick);
     }
 
+    // Start-up: connect to the database (or fall back to offline mode), load
+    // your saved Mii, open the right tab, then load everyone else.
     (async function init() {
       if (CFG.supabaseUrl && CFG.supabaseAnonKey) {
         try { app.store = await supabaseStore(); }
