@@ -1,0 +1,23 @@
+<!--
+  Paste these two pieces into the homepage (index.html).
+  Assumes this folder is uploaded to the site as /lobby/ (rename "mii lobby" -> "lobby",
+  since spaces in URLs are awkward).
+-->
+
+<!-- 1) TILE: put this <li> inside <ul class="navigation">, right after the "milo dance" tile
+        (replacing one of the empty <li></li> slots so the grid stays 12). -->
+<li><a href="#container-6"><img src="lobby/tile.png" alt="plaza" /><audio src="assets/audios/click.wav"></audio></a></li>
+
+
+<!-- 2) POPUP: put this next to the other container divs (after #container-5). -->
+<div id="container-6" class="content full">
+  <div class="container">
+    <div class="wii">
+      <img src="lobby/tile.png" alt="plaza preview" style="max-width:100%;max-height:60vh;object-fit:contain" />
+    </div>
+    <div class="bottom">
+      <a href="#" class="button">Back</a>
+      <a class="button" href="/lobby/">Enter</a>
+    </div>
+  </div>
+</div>
