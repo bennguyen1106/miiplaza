@@ -1,3 +1,6 @@
+## If its too hard to follow or too much work just ask claude or smth to integrate it
+## only "need" to do num 2 and 3, rest is optional changes if u want
+
 ## 1. Try it locally (no setup)
 
 Double-click `index.html`. Without database keys it runs in **offline demo mode**: it saves only in your
